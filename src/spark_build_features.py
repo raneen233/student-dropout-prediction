@@ -20,7 +20,7 @@ start = time.time()
 spark = (
     SparkSession.builder
     .appName("OULAD-day28-features")
-    .config("spark.driver.memory", "4g")
+    .config("spark.driver.memory", "2g")
     .config("spark.sql.shuffle.partitions", "64")
     .getOrCreate()
 )

@@ -39,7 +39,7 @@ DEMOGRAPHIC_CATEGORICAL = ["highest_education", "imd_band", "age_band"]
 SENSITIVE_ATTRIBUTES = ["gender", "disability", "age_band", "imd_band", "highest_education"]
 
 # Attribute used for bias mitigation (largest dropout gap in the data: 26.1% vs 17.5%)
-MITIGATION_ATTRIBUTE = "disability"
+MITIGATION_ATTRIBUTE = "gender"
 
 # Groups smaller than this in the test set are merged into "Other" for fairness metrics
 MIN_GROUP_SIZE = 30
