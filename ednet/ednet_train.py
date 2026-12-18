@@ -56,6 +56,7 @@ BEHAVIOUR = ["n_actions", "active_days", "active_span_hours", "actions_day0_1", 
              "n_audio", "n_video", "n_bundles", "n_lectures", "n_explanations", "n_sources",
              "mean_cursor_time_ms", "n_questions_answered", "accuracy", "n_parts_practised"]
 ACCESS = ["share_mobile", "n_pay", "n_refund", "n_coupon"]
+BEHAVIOUR = [c for c in BEHAVIOUR if df[c].notna().any()]  # drop features that are empty in KT4
 EXPERIMENTS = {"A_behaviour": BEHAVIOUR, "B_behaviour_plus_access": BEHAVIOUR + ACCESS}
 y = df[C.TARGET].values
 print(f"Students: {len(df):,} | dropout rate: {y.mean():.1%}")
