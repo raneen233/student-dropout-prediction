@@ -17,6 +17,7 @@ Run:  python ednet/ednet_features.py   (after ednet_ingest_clean.py)
 """
 import time
 
+from pyspark import StorageLevel
 from pyspark.sql import SparkSession, functions as F
 
 import config as C
@@ -24,8 +25,8 @@ import config as C
 t0 = time.time()
 spark = (
     SparkSession.builder.appName("EdNet-KT4-features")
-    .config("spark.driver.memory", "2560m")
-    .config("spark.sql.shuffle.partitions", "200")
+    .config("spark.driver.memory", "2g")
+    .config("spark.sql.shuffle.partitions", "400")
     .config("spark.sql.session.timeZone", "UTC")
     .getOrCreate()
 )
@@ -62,7 +63,7 @@ users = ev.groupBy("user_id").agg(
 )
 users = users.withColumn("dropout", (F.col("last_ts") < F.col("first_ts") + C.DROPOUT_DAYS * DAY_MS).cast("int")) \
              .withColumn("eligible", F.col("first_ts") <= F.lit(data_end) - C.FOLLOWUP_DAYS * DAY_MS)
-users.cache()
+users.persist(StorageLevel.DISK_ONLY)
 users.drop("first_ts", "last_ts").toPandas().to_csv(C.RESULTS_DIR / "eda_student_summary.csv", index=False)
 
 n_all = users.count()
@@ -81,7 +82,7 @@ early = (
     .withColumn("day", F.floor((F.col("timestamp") - F.col("first_ts")) / DAY_MS))
     .withColumn("item_kind", F.substring("item_id", 1, 1))
 )
-early.cache()
+early.persist(StorageLevel.DISK_ONLY)
 say(f"Events in first {C.OBS_DAYS} days: {early.count():,}")
 
 

@@ -17,8 +17,8 @@ import config as C
 t0 = time.time()
 spark = (
     SparkSession.builder.appName("EdNet-KT4-ingest-clean")
-    .config("spark.driver.memory", "2560m")
-    .config("spark.sql.shuffle.partitions", "200")
+    .config("spark.driver.memory", "2g")
+    .config("spark.sql.shuffle.partitions", "400")
     .config("spark.sql.files.openCostInBytes", "8192")     # pack many tiny files into each task
     .config("spark.sql.files.maxPartitionBytes", "128m")
     .config("spark.sql.session.timeZone", "UTC")
@@ -45,7 +45,7 @@ schema = T.StructType([
 ])
 
 raw = (
-    spark.read.csv(str(C.KT4_DIR / "*.csv"), header=True, schema=schema)
+    spark.read.option("pathGlobFilter", "*.csv").csv("file://" + str(C.KT4_DIR), header=True, schema=schema)
     .withColumn("user_id", F.regexp_extract(F.col("_metadata.file_path"), r"u(\d+)\.csv$", 1).cast("long"))
     .withColumn("event_time", F.to_timestamp(F.from_unixtime(F.col("timestamp") / 1000)))
     .withColumn("year_month", F.date_format("event_time", "yyyy-MM"))
