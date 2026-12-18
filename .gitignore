@@ -6,3 +6,5 @@ __pycache__/
 data/raw/
 models/*.pkl
 dashboard.log
+
+ednet_output/
