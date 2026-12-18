@@ -26,6 +26,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (ConfusionMatrixDisplay, accuracy_score, average_precision_score,
+                             balanced_accuracy_score,
                              confusion_matrix, f1_score, precision_score, recall_score,
                              roc_auc_score, roc_curve)
 from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
@@ -74,7 +75,7 @@ def prep(cols):
 def models():
     m = {
         "LogisticRegression (baseline)": LogisticRegression(max_iter=3000, class_weight="balanced"),
-        "RandomForest": RandomForestClassifier(n_estimators=200, min_samples_leaf=20, max_samples=0.5,
+        "RandomForest": RandomForestClassifier(n_estimators=100, min_samples_leaf=50, max_depth=16, max_samples=0.3,
                                                class_weight="balanced", n_jobs=-1, random_state=C.RANDOM_STATE),
     }
     m["XGBoost"] = (XGBClassifier(n_estimators=400, learning_rate=0.05, max_depth=6, subsample=0.8,
@@ -87,14 +88,19 @@ def models():
 
 
 def best_threshold(yt, p):
+    """Threshold that maximises BALANCED accuracy on validation (dropout is ~89% of students,
+    so maximising plain F1 or accuracy would just predict 'dropout' for everyone)."""
     grid = np.arange(0.05, 0.96, 0.01)
-    return float(grid[int(np.argmax([f1_score(yt, (p >= t).astype(int), zero_division=0) for t in grid]))])
+    return float(grid[int(np.argmax([balanced_accuracy_score(yt, (p >= t).astype(int)) for t in grid]))])
 
 
 def perf(yt, p, thr, pred=None):
     pred = (p >= thr).astype(int) if pred is None else pred
     tn, fp, fn, tp = confusion_matrix(yt, pred).ravel()
-    return {"accuracy": accuracy_score(yt, pred), "precision": precision_score(yt, pred, zero_division=0),
+    return {"accuracy": accuracy_score(yt, pred), "balanced_accuracy": balanced_accuracy_score(yt, pred),
+            "macro_f1": f1_score(yt, pred, average="macro"),
+            "recall_stayers": recall_score(yt, pred, pos_label=0),
+            "precision": precision_score(yt, pred, zero_division=0),
             "recall": recall_score(yt, pred), "f1": f1_score(yt, pred), "auc_roc": roc_auc_score(yt, p),
             "pr_auc": average_precision_score(yt, p), "TP": tp, "FP": fp, "FN": fn, "TN": tn}
 
@@ -116,11 +122,12 @@ def audit(name, p, pred):
 # ------------------------------------------------------------------ 2. Train + evaluate all models
 perf_rows, fair_rows, fair_det, fitted, probs = [], [], [], {}, {}
 cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=C.RANDOM_STATE)
+cv_idx = np.random.default_rng(C.RANDOM_STATE).choice(train_idx, min(60000, len(train_idx)), replace=False)  # CV on a 60k sample (speed)
 for exp, cols in EXPERIMENTS.items():
     X = df[cols]
     for name, model in models().items():
         pipe = Pipeline([("prep", prep(cols)), ("model", model)])
-        cv_auc = cross_val_score(pipe, X.iloc[train_idx], y[train_idx], cv=cv, scoring="roc_auc")
+        cv_auc = cross_val_score(pipe, X.iloc[cv_idx], y[cv_idx], cv=cv, scoring="roc_auc")
         pipe.fit(X.iloc[fit_idx], y[fit_idx])
         thr = best_threshold(y[val_idx], pipe.predict_proba(X.iloc[val_idx])[:, 1])
         p = pipe.predict_proba(X.iloc[test_idx])[:, 1]
@@ -131,6 +138,11 @@ for exp, cols in EXPERIMENTS.items():
         r, d = audit(key, p, (p >= thr).astype(int)); fair_rows += r; fair_det += d
         print(f"{key:55s} F1={perf_rows[-1]['f1']:.3f} AUC={perf_rows[-1]['auc_roc']:.3f} "
               f"recall={perf_rows[-1]['recall']:.3f}  ({time.time() - t0:.0f}s)")
+# Reference: a "model" that predicts dropout for everyone (shows why accuracy alone is misleading)
+allp = np.ones(len(y_test))
+perf_rows.append({"experiment": "reference", "model": "Predict everyone drops out", "threshold": 0.5,
+                  **perf(y_test, np.full(len(y_test), y.mean()), 0.0, allp.astype(int)),
+                  "cv_auc_mean": 0.5, "cv_auc_std": 0.0})
 perf_df = pd.DataFrame(perf_rows)
 
 # Effect of access/payment features (A vs B)
@@ -181,21 +193,21 @@ for attr in C.SENSITIVE_ATTRIBUTES:
         s, t = fairness_summary(y_test, pred, p, groups[attr])
         pf = perf(y_test, p, None, pred)
         mit_rows.append({"method": method, "attribute": attr, **{k: pf[k] for k in
-                         ["accuracy", "precision", "recall", "f1", "auc_roc"]}, **s})
+                         ["accuracy", "balanced_accuracy", "macro_f1", "precision", "recall", "f1", "auc_roc"]}, **s})
         t.insert(0, "attribute", attr); t.insert(0, "setting", f"Mitigation | {method}"); fair_det.append(t)
 mit_df = pd.DataFrame(mit_rows)
 
 # Baseline vs proposed summary
 base_key = "A_behaviour | LogisticRegression (baseline)"
 comp = [{"approach": "Baseline: Logistic Regression", **{k: v for k, v in perf_rows[0].items()
-         if k in ["accuracy", "precision", "recall", "f1", "auc_roc", "pr_auc"]}}]
+         if k in ["accuracy", "balanced_accuracy", "macro_f1", "precision", "recall", "f1", "auc_roc", "pr_auc"]}}]
 comp.append({"approach": f"Proposed: {best_name.replace(' (baseline)', '')}", **a_rows[a_rows.model == best_name]
-             [["accuracy", "precision", "recall", "f1", "auc_roc", "pr_auc"]].iloc[0].to_dict()})
+             [["accuracy", "balanced_accuracy", "macro_f1", "precision", "recall", "f1", "auc_roc", "pr_auc"]].iloc[0].to_dict()})
 for attr in C.SENSITIVE_ATTRIBUTES:
     sub = mit_df[(mit_df.attribute == attr) & (mit_df.method != "Baseline (no mitigation)")]
     best = sub.sort_values("EO_difference").iloc[0]
     comp.append({"approach": f"Proposed + {best['method']} ({attr})",
-                 **best[["accuracy", "precision", "recall", "f1", "auc_roc"]].to_dict()})
+                 **best[["accuracy", "balanced_accuracy", "macro_f1", "precision", "recall", "f1", "auc_roc"]].to_dict()})
 comp_df = pd.DataFrame(comp)
 fs = pd.DataFrame(fair_rows)
 for i, r in comp_df.iterrows():
